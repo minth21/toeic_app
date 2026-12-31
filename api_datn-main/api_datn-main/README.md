@@ -99,6 +99,22 @@ npm start
 
 Server sẽ chạy tại: **http://localhost:3000**
 
+### Chạy integration tests
+
+Integration tests tạo schema từ Prisma và dữ liệu user giả trong PostgreSQL. Hãy đặt
+`TEST_DATABASE_URL` trỏ tới database dùng riêng cho test; test từ chối chạy nếu tên
+database không chứa `test`. Không dùng URL của môi trường development hoặc production.
+
+```powershell
+$env:TEST_DATABASE_URL = "postgresql://postgres:postgres@localhost:5432/toeic_integration_test"
+npm test
+```
+
+Hoặc lưu `TEST_DATABASE_URL` vào `.env` của backend rồi chạy `npm test`.
+
+Test tự dọn các user đã tạo. SMTP được stubbed; không gửi email và các request được
+chặn ở middleware trước khi gọi Gemini hoặc Cloudinary.
+
 ---
 
 ## 📡 API Endpoints
