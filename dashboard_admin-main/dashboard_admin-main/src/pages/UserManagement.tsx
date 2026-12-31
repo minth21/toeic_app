@@ -445,25 +445,27 @@ export default function UserManagement() {
                         icon={<EditOutlined />}
                         onClick={() => handleEdit(record)}
                     />
-                    <Popconfirm
-                        title={record.status === 'ACTIVE' ? "Khóa tài khoản?" : "Mở khóa tài khoản?"}
-                        description={`Bạn có chắc muốn ${record.status === 'ACTIVE' ? 'khóa' : 'mở khóa'} tài khoản ${record.name}?`}
-                        onConfirm={() => handleLockAccount(record.id, record.status)}
-                        okText="Đồng ý"
-                        cancelText="Hủy"
-                        okButtonProps={{ danger: record.status === 'ACTIVE' }}
-                    >
-                        <Button
-                            type="text"
-                            danger={record.status === 'ACTIVE'}
-                            style={{ 
-                                background: record.status === 'ACTIVE' ? '#FEE2E2' : '#DBEAFE', 
-                                color: record.status === 'ACTIVE' ? '#DC2626' : '#2563EB',
-                                borderRadius: '8px' 
-                            }}
-                            icon={<LockOutlined />}
-                        />
-                    </Popconfirm>
+                    {record.role === 'STUDENT' && (
+                        <Popconfirm
+                            title={record.status === 'ACTIVE' ? "Khóa tài khoản?" : "Mở khóa tài khoản?"}
+                            description={`Bạn có chắc muốn ${record.status === 'ACTIVE' ? 'khóa' : 'mở khóa'} tài khoản ${record.name}?`}
+                            onConfirm={() => handleLockAccount(record.id, record.status)}
+                            okText="Đồng ý"
+                            cancelText="Hủy"
+                            okButtonProps={{ danger: record.status === 'ACTIVE' }}
+                        >
+                            <Button
+                                type="text"
+                                danger={record.status === 'ACTIVE'}
+                                style={{
+                                    background: record.status === 'ACTIVE' ? '#FEE2E2' : '#DBEAFE',
+                                    color: record.status === 'ACTIVE' ? '#DC2626' : '#2563EB',
+                                    borderRadius: '8px'
+                                }}
+                                icon={<LockOutlined />}
+                            />
+                        </Popconfirm>
+                    )}
                     <Popconfirm
                         title="Xóa người dùng?"
                         description="Hành động này không thể hoàn tác. Bạn có chắc chắn muốn xóa?"
