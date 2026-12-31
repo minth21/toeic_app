@@ -8,7 +8,6 @@ import { NotificationService } from '../services/notification.service';
 const p = prisma as any;
 
 interface SubmitPartRequest {
-    userId: string;
     partId: string;
     answers: {
         questionId: string;
@@ -18,6 +17,25 @@ interface SubmitPartRequest {
     }[];
     timeTaken?: number; // Seconds
 }
+
+const canAccessStudentPractice = async (requester: Request['user'], studentId: string): Promise<boolean> => {
+    if (!requester) return false;
+    if (requester.id === studentId) return true;
+    if (requester.role === 'ADMIN' || requester.role === 'SPECIALIST') return true;
+    if (requester.role !== 'TEACHER') return false;
+
+    const student = await p.user.findFirst({
+        where: { id: studentId, role: 'STUDENT' },
+        select: { studentClassId: true },
+    });
+    if (!student?.studentClassId) return false;
+
+    const managedClass = await p.class.findFirst({
+        where: { id: student.studentClassId, teacherId: requester.id },
+        select: { id: true },
+    });
+    return Boolean(managedClass);
+};
 
 /**
  * Submit answers for a part
@@ -29,10 +47,16 @@ export const submitPart = async (
     next: NextFunction
 ): Promise<void> => {
     try {
-        let { userId, partId, answers, timeTaken }: SubmitPartRequest = req.body;
+        const userId = req.user?.id;
+        let { partId, answers, timeTaken }: SubmitPartRequest = req.body;
         if (partId) partId = partId.trim().replace(/[^a-f0-9-]/gi, '');
 
-        if (!userId || !partId || !answers) {
+        if (!userId) {
+            res.status(401).json({ success: false, message: 'Unauthorized' });
+            return;
+        }
+
+        if (!partId || !answers) {
             res.status(400).json({ success: false, message: 'Missing required fields' });
             return;
         }
@@ -478,9 +502,15 @@ export const submitFullTest = async (
     next: NextFunction
 ): Promise<void> => {
     try {
-        const { userId, testId, answers, timeTaken } = req.body;
+        const userId = req.user?.id;
+        const { testId, answers, timeTaken } = req.body;
 
-        if (!userId || !testId || !answers) {
+        if (!userId) {
+            res.status(401).json({ success: false, message: 'Unauthorized' });
+            return;
+        }
+
+        if (!testId || !answers) {
             res.status(400).json({ success: false, message: 'Missing required fields' });
             return;
         }
@@ -809,6 +839,11 @@ export const getPartHistory = async (
         let { userId, partId } = req.params;
         if (partId) partId = partId.trim().replace(/[^a-f0-9-]/gi, '');
 
+        if (!(await canAccessStudentPractice(req.user, userId))) {
+            res.status(404).json({ success: false, message: 'Practice history not found' });
+            return;
+        }
+
         // Tìm partNumber để lấy lịch sử toàn cục
         const targetPart = await (prisma as any).part.findUnique({
             where: { id: partId },
@@ -861,6 +896,16 @@ export const getAttemptDetail = async (
 ): Promise<void> => {
     try {
         const { id } = req.params; // TestAttempt ID
+
+        const attemptOwner = await prisma.testAttempt.findUnique({
+            where: { id },
+            select: { userId: true },
+        });
+
+        if (!attemptOwner || !(await canAccessStudentPractice(req.user, attemptOwner.userId))) {
+            res.status(404).json({ success: false, message: 'Attempt not found' });
+            return;
+        }
 
         const attempt = await prisma.testAttempt.findUnique({
             where: { id },
@@ -932,6 +977,12 @@ export const getAttemptDetail = async (
 export const getUserHistory = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const { userId } = req.params;
+
+        if (!(await canAccessStudentPractice(req.user, userId))) {
+            res.status(404).json({ success: false, message: 'Practice history not found' });
+            return;
+        }
+
         const attempts = await prisma.testAttempt.findMany({
             where: { userId },
             include: {

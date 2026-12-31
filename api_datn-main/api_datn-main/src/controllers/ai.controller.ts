@@ -434,16 +434,56 @@ export const translateWord = async (req: Request, res: Response) => {
     }
 };
 
+const canManageRoadmapForStudent = async (requester: Request['user'], studentId: string): Promise<boolean> => {
+    if (!requester) return false;
+
+    const student = await prisma.user.findFirst({
+        where: { id: studentId, role: 'STUDENT' },
+        select: { studentClassId: true },
+    });
+    if (!student) return false;
+
+    if (requester.role === 'ADMIN' || requester.role === 'SPECIALIST') return true;
+    if (requester.role !== 'TEACHER' || !student.studentClassId) return false;
+
+    const managedClass = await prisma.class.findFirst({
+        where: { id: student.studentClassId, teacherId: requester.id },
+        select: { id: true },
+    });
+    return Boolean(managedClass);
+};
+
+const canViewRoadmapAssessment = async (
+    requester: Request['user'],
+    assessment: { userId: string; type: string; status: string }
+): Promise<boolean> => {
+    if (!requester || assessment.type !== 'ROADMAP') return false;
+    if (requester.role === 'STUDENT') {
+        return requester.id === assessment.userId && assessment.status === 'PUBLISHED';
+    }
+    return canManageRoadmapForStudent(requester, assessment.userId);
+};
 
 
 export const getAiTimeline = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const { userId } = req.params;
+        const requester = req.user;
+        if (!requester) {
+            return res.status(401).json({ success: false, message: 'Unauthorized' });
+        }
+        const canViewTimeline = requester.role === 'STUDENT'
+            ? requester.id === userId
+            : await canManageRoadmapForStudent(requester, userId);
+        if (!canViewTimeline) {
+            return res.status(404).json({ success: false, message: 'Không tìm thấy lộ trình' });
+        }
+
         const page = parseInt(req.query.page as string) || 1;
         const limit = parseInt(req.query.limit as string) || 20;
         const skip = (page - 1) * limit;
 
-        const user = (req as any).user;
+        const user = requester;
         const userRole = user?.role?.toUpperCase();
         const isTeacher = userRole === 'TEACHER';
 
@@ -509,6 +549,9 @@ export const getAiTimeline = async (req: Request, res: Response, next: NextFunct
 export const assessStudentRoadmap = async (req: Request, res: Response) => {
     try {
         const { userId } = req.params;
+        if (!(await canManageRoadmapForStudent(req.user, userId))) {
+            return res.status(403).json({ success: false, message: 'Bạn không có quyền tạo lộ trình cho học viên này' });
+        }
 
         // 0. Làm mới điểm số dự kiến (Real-time sync)
         await calculateEstimatedScore(userId);
@@ -608,13 +651,18 @@ export const submitForApproval = async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
         const { teacherNote, summary, content } = req.body;
-        const teacherId = (req as any).user.id;
+        const requester = req.user;
 
         const assessment = await (prisma as any).aiAssessment.findUnique({
             where: { id }
         });
 
-        if (!assessment) return res.status(404).json({ success: false, message: 'Lộ trình không tồn tại' });
+        if (!assessment || assessment.type !== 'ROADMAP') {
+            return res.status(404).json({ success: false, message: 'Lộ trình không tồn tại' });
+        }
+        if (!(await canManageRoadmapForStudent(requester, assessment.userId))) {
+            return res.status(403).json({ success: false, message: 'Bạn không có quyền gửi lộ trình này' });
+        }
 
         const updated = await (prisma as any).aiAssessment.update({
             where: { id },
@@ -623,7 +671,7 @@ export const submitForApproval = async (req: Request, res: Response) => {
                 content: content || assessment.content,
                 teacherNote: teacherNote || assessment.teacherNote,
                 status: 'PENDING',
-                teacherId: teacherId
+                teacherId: requester?.role === 'TEACHER' ? requester.id : assessment.teacherId
             }
         });
 
@@ -657,7 +705,9 @@ export const approveRoadmap = async (req: Request, res: Response) => {
             where: { id }
         });
 
-        if (!assessment) return res.status(404).json({ success: false, message: 'Lộ trình không tồn tại' });
+        if (!assessment || assessment.type !== 'ROADMAP') {
+            return res.status(404).json({ success: false, message: 'Lộ trình không tồn tại' });
+        }
 
         const updated = await (prisma as any).aiAssessment.update({
             where: { id },
@@ -696,7 +746,9 @@ export const rejectRoadmap = async (req: Request, res: Response) => {
             where: { id }
         });
 
-        if (!assessment) return res.status(404).json({ success: false, message: 'Lộ trình không tồn tại' });
+        if (!assessment || assessment.type !== 'ROADMAP') {
+            return res.status(404).json({ success: false, message: 'Lộ trình không tồn tại' });
+        }
 
         const updated = await (prisma as any).aiAssessment.update({
             where: { id },
@@ -737,8 +789,11 @@ export const updateRoadmap = async (req: Request, res: Response) => {
             where: { id }
         });
 
-        if (!assessment) {
+        if (!assessment || assessment.type !== 'ROADMAP') {
             return res.status(404).json({ success: false, message: 'Không tìm thấy lộ trình' });
+        }
+        if (!(await canManageRoadmapForStudent(req.user, assessment.userId))) {
+            return res.status(403).json({ success: false, message: 'Bạn không có quyền sửa lộ trình này' });
         }
 
         const updated = await (prisma as any).aiAssessment.update({
@@ -767,6 +822,13 @@ export const updateRoadmap = async (req: Request, res: Response) => {
 export const exportRoadmapPdf = async (req: Request, res: Response) => {
     try {
         const { id } = req.params;
+        const assessment = await (prisma as any).aiAssessment.findUnique({
+            where: { id },
+            select: { userId: true, type: true, status: true },
+        });
+        if (!assessment || !(await canViewRoadmapAssessment(req.user, assessment))) {
+            return res.status(404).json({ success: false, message: 'Lộ trình không tồn tại' });
+        }
 
         // Gọi service tạo PDF (Trả về một Stream)
         const pdfStream = await exportService.generateSingleRoadmapPdf(id);
@@ -837,6 +899,15 @@ export const getAllRoadmaps = async (req: Request, res: Response, next: NextFunc
 export const getAiAssessmentById = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const { id } = req.params;
+        const accessRecord = await (prisma as any).aiAssessment.findUnique({
+            where: { id },
+            select: { userId: true, type: true, status: true },
+        });
+
+        if (!accessRecord || !(await canViewRoadmapAssessment(req.user, accessRecord))) {
+            return res.status(404).json({ success: false, message: 'Không tìm thấy thông tin đánh giá' });
+        }
+
         const assessment = await (prisma as any).aiAssessment.findUnique({
             where: { id },
             include: {
